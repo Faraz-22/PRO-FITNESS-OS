@@ -82,11 +82,13 @@ export async function recordWorkoutSetAction(sessionExerciseId: string, data: an
     }
   });
   
+  revalidatePath('/member');
   revalidatePath('/member/workouts');
+  revalidatePath(`/member/workouts/${sessionExercise.workoutSessionId}`);
   return wSet;
 }
 
-export async function completeWorkoutSessionAction(sessionId: string) {
+export async function completeWorkoutSessionAction(sessionId: string, memberNotes?: string) {
   const session = await requireAuth();
   
   // STRICT IDOR PROTECTION: Ensure the current authenticated user owns this session
@@ -100,7 +102,7 @@ export async function completeWorkoutSessionAction(sessionId: string) {
   
   await FitnessAccessService.requireMemberFitnessAccess(session.id, wSession.memberId);
 
-  const result = await WorkoutSessionService.completeSession(sessionId);
+  const result = await WorkoutSessionService.completeSession(sessionId, memberNotes);
   
   await prisma.businessActivityLog.create({
     data: {
@@ -111,6 +113,27 @@ export async function completeWorkoutSessionAction(sessionId: string) {
     }
   });
 
+  revalidatePath('/member');
+  revalidatePath('/member/workouts');
+  revalidatePath('/member/progress');
+  revalidatePath('/staff/fitness');
+  revalidatePath('/staff/training');
+  revalidatePath(`/staff/members/${wSession.memberId}`);
+  revalidatePath(`/staff/members/${wSession.memberId}/fitness`);
+  return result;
+}
+
+export async function abandonWorkoutSessionAction(sessionId: string) {
+  const session = await requireAuth();
+  const wSession = await prisma.workoutSession.findUnique({
+    where: { id: sessionId }
+  });
+  if (!wSession) throw new Error('Session not found');
+
+  await FitnessAccessService.requireMemberFitnessAccess(session.id, wSession.memberId);
+  const result = await WorkoutSessionService.abandonSession(sessionId);
+
+  revalidatePath('/member');
   revalidatePath('/member/workouts');
   return result;
 }
@@ -129,8 +152,11 @@ export async function recordMeasurementAction(memberId: string, trainerId: strin
   const parsed = measurementSchema.parse(data);
   const measurement = await MeasurementService.recordMeasurement(memberId, parsed as any, trainerId as any);
   
+  revalidatePath('/member');
   revalidatePath('/member/progress');
   revalidatePath('/staff/members');
+  revalidatePath(`/staff/members/${memberId}`);
+  revalidatePath(`/staff/members/${memberId}/fitness`);
   return measurement;
 }
 

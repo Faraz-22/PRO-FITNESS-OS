@@ -15,7 +15,7 @@ import { Label } from '@/components/ui/label';
 import Link from 'next/link';
 
 const loginSchema = z.object({
-  email: z.string().email('Please enter a valid email address'),
+  email: z.string().trim().min(1, 'Please enter your email or Member ID'),
   password: z.string().min(1, 'Password is required'),
 });
 
@@ -38,13 +38,13 @@ export default function LoginPage() {
 
     try {
       const result = await signIn('credentials', {
-        email: data.email,
+        email: data.email.trim(),
         password: data.password,
         redirect: false,
       });
 
       if (result?.error) {
-        setError('Invalid credentials. Please check your email and password.');
+        setError('Invalid credentials. Please check your email / Member ID and password.');
         return;
       }
 
@@ -63,7 +63,7 @@ export default function LoginPage() {
         </div>
         <CardTitle className="text-3xl font-bold tracking-tight text-foreground">Welcome Back</CardTitle>
         <CardDescription className="text-muted-foreground">
-          Sign in to your Pro Fitness account
+          Sign in with your registered email or management-issued Member ID
         </CardDescription>
       </CardHeader>
       <form onSubmit={handleSubmit(onSubmit)}>
@@ -74,11 +74,12 @@ export default function LoginPage() {
             </div>
           )}
           <div className="space-y-2">
-            <Label htmlFor="email" className="text-foreground">Email address</Label>
+            <Label htmlFor="email" className="text-foreground">Email or Member ID</Label>
             <Input
               id="email"
-              type="email"
-              placeholder="name@example.com"
+              type="text"
+              autoComplete="username"
+              placeholder="name@example.com or 260001"
               className="bg-background/50 border-border/50 text-foreground focus-visible:ring-primary h-11"
               disabled={isSubmitting}
               {...register('email')}
@@ -97,6 +98,7 @@ export default function LoginPage() {
             <Input
               id="password"
               type="password"
+              autoComplete="current-password"
               className="bg-background/50 border-border/50 text-foreground focus-visible:ring-primary h-11"
               disabled={isSubmitting}
               {...register('password')}

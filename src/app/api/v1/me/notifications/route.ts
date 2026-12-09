@@ -4,6 +4,8 @@ import { ApiResponse } from '@/lib/api/api-response';
 import { getRequestId } from '@/lib/api/request-id';
 import prisma from '@/lib/db/prisma';
 import { paginationSchema } from '@/lib/validations/api.schema';
+import { NotificationService } from '@/lib/services/notification.service';
+import { z } from 'zod';
 
 export async function GET(request: NextRequest) {
   const reqId = getRequestId(request);
@@ -42,6 +44,30 @@ export async function GET(request: NextRequest) {
       limit,
       total
     );
+  } catch (error) {
+    return ApiResponse.error(error, reqId);
+  }
+}
+
+const markReadSchema = z.object({
+  notificationId: z.string().optional(),
+  markAll: z.boolean().optional(),
+});
+
+export async function PATCH(request: NextRequest) {
+  const reqId = getRequestId(request);
+  try {
+    const user = await requireApiMember();
+    const body = await request.json();
+    const parsed = markReadSchema.parse(body);
+
+    if (parsed.markAll) {
+      await NotificationService.markAllAsRead(user.id);
+    } else if (parsed.notificationId) {
+      await NotificationService.markAsRead(parsed.notificationId, user.id);
+    }
+
+    return ApiResponse.success({ updated: true });
   } catch (error) {
     return ApiResponse.error(error, reqId);
   }

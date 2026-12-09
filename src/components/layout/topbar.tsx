@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Bell, Menu, User, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -39,10 +40,11 @@ export const Topbar = ({ branchName = "Main Branch", session }: { branchName?: s
 
       <div className="flex w-full justify-end">
         <div className="flex items-center space-x-4">
-          <Button variant="ghost" size="icon" className="relative text-muted-foreground hover:text-primary transition-colors">
-            <Bell className="h-5 w-5" />
-            {/* Notification badge can go here */}
-          </Button>
+          <Link href="/staff/notifications" aria-label="Broadcasts & Notifications">
+            <Button variant="ghost" size="icon" className="relative text-muted-foreground hover:text-primary transition-colors">
+              <Bell className="h-5 w-5" />
+            </Button>
+          </Link>
 
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" className="relative h-9 w-9 rounded-full border border-border bg-secondary/50 p-0 flex items-center gap-2 ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" />}>

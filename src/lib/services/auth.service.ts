@@ -24,8 +24,8 @@ export const hashPassword = async (password: string) => {
 export async function registerUser(data: { name: string; email: string; password: string }) {
   const email = normalizeEmail(data.email);
 
-  const existingUser = await prisma.user.findUnique({
-    where: { email },
+  const existingUser = await prisma.user.findFirst({
+    where: { email: { equals: email, mode: 'insensitive' } },
   });
 
   if (existingUser) {
@@ -60,7 +60,12 @@ export const generateSecureToken = () => {
  */
 export async function createPasswordResetToken(email: string) {
   const normalizedEmail = normalizeEmail(email);
-  const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+  const user = await prisma.user.findFirst({
+    where: {
+      email: { equals: normalizedEmail, mode: 'insensitive' },
+      NOT: { email: { startsWith: 'deleted_' } },
+    },
+  });
   
   if (!user) {
     // Return a generic response to prevent email enumeration
@@ -136,8 +141,8 @@ export async function verifyEmail(token: string) {
   }
 
   // Find user to verify
-  const user = await prisma.user.findUnique({
-    where: { email: record.identifier },
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: record.identifier, mode: 'insensitive' } },
   });
 
   if (!user) {

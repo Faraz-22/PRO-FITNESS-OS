@@ -23,6 +23,11 @@ const memberSchema = z.object({
   firstName: z.string().min(1, 'First name is required'),
   lastName: z.string().min(1, 'Last name is required'),
   email: z.string().email('Invalid email address').optional().or(z.literal('')),
+  portalPassword: z
+    .string()
+    .min(6, 'Portal password must be at least 6 characters')
+    .optional()
+    .or(z.literal('')),
   phone: z.string().min(10, 'Phone number must be at least 10 digits'),
   gender: z.string().optional(),
   dob: z.string().optional(),
@@ -137,8 +142,13 @@ export async function createMemberAction(data: MemberFormData) {
 
     const validatedData = memberSchema.parse(data);
 
-    if (validatedData.email) {
-      const existingUser = await prisma.user.findUnique({ where: { email: validatedData.email } });
+    const normalizedPrimaryEmail = validatedData.email?.trim().toLowerCase() || '';
+    const normalizedSecondEmail = validatedData.secondEmail?.trim().toLowerCase() || '';
+
+    if (normalizedPrimaryEmail) {
+      const existingUser = await prisma.user.findFirst({
+        where: { email: { equals: normalizedPrimaryEmail, mode: 'insensitive' } },
+      });
       if (existingUser) {
         return { success: false, error: 'A user with this email already exists' };
       }
@@ -146,8 +156,10 @@ export async function createMemberAction(data: MemberFormData) {
 
     // Phone uniqueness check removed as per request
     if (validatedData.isCoupleEnrollment) {
-      if (validatedData.secondEmail) {
-        const existingSecondUser = await prisma.user.findUnique({ where: { email: validatedData.secondEmail } });
+      if (normalizedSecondEmail) {
+        const existingSecondUser = await prisma.user.findFirst({
+          where: { email: { equals: normalizedSecondEmail, mode: 'insensitive' } },
+        });
         if (existingSecondUser) {
           return { success: false, error: 'A user with the second member\'s email already exists' };
         }
@@ -155,9 +167,10 @@ export async function createMemberAction(data: MemberFormData) {
       // Phone uniqueness check removed for second member
     }
 
-    // Create a temporary password for the member app
+    // Create initial password for the member portal (custom or default)
+    const rawInitialPassword = validatedData.portalPassword?.trim() || 'profitness123';
     const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash('profitness123', salt); // Default password
+    const hashedPassword = await bcrypt.hash(rawInitialPassword, salt);
 
     const isCreatingCouplePartner = Boolean(
       validatedData.isCoupleEnrollment &&
@@ -199,7 +212,7 @@ export async function createMemberAction(data: MemberFormData) {
           where: { id: guestProfileToUpgrade.userId },
           data: {
             name: `${validatedData.firstName} ${validatedData.lastName}`,
-            email: validatedData.email || `temp_${memberNumber}@profitness.local`,
+            email: normalizedPrimaryEmail || `temp_${memberNumber}@profitness.local`,
             hashedPassword,
           },
         });
@@ -226,7 +239,7 @@ export async function createMemberAction(data: MemberFormData) {
         const user = await tx.user.create({
           data: {
             name: `${validatedData.firstName} ${validatedData.lastName}`,
-            email: validatedData.email || `temp_${memberNumber}@profitness.local`,
+            email: normalizedPrimaryEmail || `temp_${memberNumber}@profitness.local`,
             hashedPassword,
             role: Role.MEMBER,
           },
@@ -257,7 +270,7 @@ export async function createMemberAction(data: MemberFormData) {
         const secondUser = await tx.user.create({
           data: {
             name: `${validatedData.secondFirstName} ${validatedData.secondLastName}`,
-            email: validatedData.secondEmail || `temp_${secondMemberNumber}@profitness.local`,
+            email: normalizedSecondEmail || `temp_${secondMemberNumber}@profitness.local`,
             hashedPassword,
             role: Role.MEMBER,
           }
@@ -421,9 +434,27 @@ export async function createMemberAction(data: MemberFormData) {
       return { memberProfile, invoice };
     });
 
+    try {
+      const { NotificationService } = await import('@/lib/services/notification.service');
+      const { NotificationCategory } = await import('@prisma/client');
+      await NotificationService.send({
+        userId: member.memberProfile.userId,
+        category: NotificationCategory.SYSTEM,
+        title: 'Welcome to PRO FITNESS!',
+        message: `Your member profile (${member.memberProfile.memberNumber}) has been created. Explore your workouts, attendance streak, and membership details here.`,
+        actionUrl: '/member',
+      });
+    } catch (notifyError) {
+      console.error('Failed to send welcome notification:', notifyError);
+    }
+
     revalidatePath('/staff/members');
     revalidatePath('/staff/dashboard');
     revalidatePath('/staff/finance');
+    revalidatePath('/member');
+    revalidatePath('/member/profile');
+    revalidatePath('/member/membership');
+    revalidatePath('/member/notifications');
 
     return { success: true, memberId: member.memberProfile.id, invoiceId: member.invoice.id };
   } catch (error: any) {
@@ -539,6 +570,8 @@ export async function approvePaymentAction(paymentId: string) {
     revalidatePath(`/staff/members/${txResult.memberId}`);
     revalidatePath('/staff/dashboard');
     revalidatePath('/staff/finance');
+    revalidatePath('/member');
+    revalidatePath('/member/membership');
 
     return { success: true };
   } catch (error: any) {
@@ -580,12 +613,18 @@ export async function updateMemberProfileAction(data: UpdateMemberProfileInput) 
 
     const normalizedEmail = validated.email?.trim().toLowerCase();
     if (normalizedEmail && normalizedEmail !== existingMember.user.email.toLowerCase()) {
-      const conflictingUser = await prisma.user.findUnique({
-        where: { email: normalizedEmail },
+      const conflictingUser = await prisma.user.findFirst({
+        where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
       });
       if (conflictingUser && conflictingUser.id !== existingMember.userId) {
         return { success: false, error: 'Another user with this email already exists' };
       }
+    }
+
+    let fallbackHashedPassword: string | undefined;
+    if (!existingMember.user.hashedPassword) {
+      const salt = await bcrypt.genSalt(10);
+      fallbackHashedPassword = await bcrypt.hash('profitness123', salt);
     }
 
     await prisma.$transaction(async (tx) => {
@@ -602,6 +641,7 @@ export async function updateMemberProfileAction(data: UpdateMemberProfileInput) 
         data: {
           name: `${validated.firstName.trim()} ${validated.lastName.trim()}`,
           ...(normalizedEmail ? { email: normalizedEmail } : {}),
+          ...(fallbackHashedPassword ? { hashedPassword: fallbackHashedPassword } : {}),
         },
       });
       await tx.memberProfile.update({
@@ -624,6 +664,9 @@ export async function updateMemberProfileAction(data: UpdateMemberProfileInput) 
     revalidatePath('/staff/members');
     revalidatePath(`/staff/members/${existingMember.id}`);
     revalidatePath('/staff/dashboard');
+    revalidatePath('/member');
+    revalidatePath('/member/profile');
+    revalidatePath('/member/attendance');
 
     return { success: true };
   } catch (error: any) {
@@ -686,9 +729,27 @@ export async function softDeleteMemberAction(memberId: string) {
       }),
     ]);
 
+    try {
+      const { NotificationService } = await import('@/lib/services/notification.service');
+      const { NotificationCategory } = await import('@prisma/client');
+      await NotificationService.send({
+        userId: member.memberProfile.userId,
+        category: NotificationCategory.SYSTEM,
+        title: 'Welcome to PRO FITNESS!',
+        message: `Your member profile (${member.memberProfile.memberNumber}) has been created. Explore your workouts, attendance streak, and membership details here.`,
+        actionUrl: '/member',
+      });
+    } catch (notifyError) {
+      console.error('Failed to send welcome notification:', notifyError);
+    }
+
     revalidatePath('/staff/members');
     revalidatePath('/staff/dashboard');
     revalidatePath('/staff/finance');
+    revalidatePath('/member');
+    revalidatePath('/member/profile');
+    revalidatePath('/member/membership');
+    revalidatePath('/member/notifications');
 
     return { success: true };
   } catch (error: any) {
@@ -853,9 +914,155 @@ export async function restoreAllArchivedMembersAction() {
     revalidatePath('/staff/members');
     revalidatePath('/staff/dashboard');
     revalidatePath('/staff/finance');
+    revalidatePath('/member');
+    revalidatePath('/member/profile');
 
     return { success: true, restoredCount };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to restore archived members' };
+  }
+}
+
+export async function resetMemberPortalPasswordAction(memberId: string, newPassword: string) {
+  try {
+    const session = await auth();
+    if (!session?.user) return { success: false, error: 'Unauthorized' };
+
+    if (!['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(session.user.role)) {
+      return { success: false, error: 'Only Managers or Admins can reset member portal passwords.' };
+    }
+
+    if (!newPassword || newPassword.trim().length < 6) {
+      return { success: false, error: 'Password must be at least 6 characters long.' };
+    }
+
+    const member = await prisma.memberProfile.findUnique({
+      where: { id: memberId },
+      select: { id: true, userId: true, branchId: true },
+    });
+    if (!member) return { success: false, error: 'Member not found' };
+
+    await requireBranchAccess(member.branchId);
+
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(newPassword.trim(), salt);
+
+    await prisma.user.update({
+      where: { id: member.userId },
+      data: { hashedPassword },
+    });
+
+    await prisma.businessActivityLog.create({
+      data: {
+        entityType: 'MEMBER',
+        entityId: member.id,
+        action: 'MEMBER_PORTAL_PASSWORD_RESET',
+        actorId: session.user.id,
+        branchId: member.branchId,
+      },
+    });
+
+    revalidatePath(`/staff/members/${member.id}`);
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Failed to reset password' };
+  }
+}
+
+const ownProfileUpdateSchema = z.object({
+  phone: z.string().min(10, 'Phone number must be at least 10 digits').optional().or(z.literal('')),
+  addressLine1: z.string().max(255).optional().or(z.literal('')),
+  city: z.string().max(100).optional().or(z.literal('')),
+  zipCode: z.string().max(20).optional().or(z.literal('')),
+  emergencyContactName: z.string().max(120).optional().or(z.literal('')),
+  emergencyContactPhone: z.string().max(30).optional().or(z.literal('')),
+});
+
+export async function updateOwnMemberProfileAction(data: z.infer<typeof ownProfileUpdateSchema>) {
+  try {
+    const session = await auth();
+    if (!session?.user || session.user.role !== Role.MEMBER) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
+    const validated = ownProfileUpdateSchema.parse(data);
+
+    const existingMember = await prisma.memberProfile.findUnique({
+      where: { userId: session.user.id },
+    });
+    if (!existingMember) return { success: false, error: 'Member profile not found' };
+
+    await prisma.$transaction(async (tx) => {
+      let nextPhone = existingMember.phone;
+      if (validated.phone?.trim()) {
+        const phoneCheck = await assertUniqueMemberPhone(tx, validated.phone, {
+          excludeMemberId: existingMember.id,
+        });
+        nextPhone = phoneCheck.normalizedPhone;
+      }
+
+      await tx.memberProfile.update({
+        where: { id: existingMember.id },
+        data: {
+          phone: nextPhone,
+          addressLine1: validated.addressLine1?.trim() || null,
+          city: validated.city?.trim() || null,
+          zipCode: validated.zipCode?.trim() || null,
+          emergencyContactName: validated.emergencyContactName?.trim() || null,
+          emergencyContactPhone: validated.emergencyContactPhone?.trim() || null,
+        },
+      });
+    });
+
+    revalidatePath('/member');
+    revalidatePath('/member/profile');
+    revalidatePath('/staff/members');
+    revalidatePath(`/staff/members/${existingMember.id}`);
+
+    return { success: true };
+  } catch (error: any) {
+    if (error && typeof error === 'object' && 'issues' in error && Array.isArray(error.issues)) {
+      return { success: false, error: error.issues[0]?.message || 'Validation error' };
+    }
+    return { success: false, error: error.message || 'Failed to update profile' };
+  }
+}
+
+export async function changeOwnPasswordAction(input: {
+  currentPassword: string;
+  newPassword: string;
+}) {
+  try {
+    const session = await auth();
+    if (!session?.user) return { success: false, error: 'Unauthorized' };
+
+    if (!input.newPassword || input.newPassword.trim().length < 6) {
+      return { success: false, error: 'New password must be at least 6 characters.' };
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { id: true, hashedPassword: true },
+    });
+    if (!user || !user.hashedPassword) {
+      return { success: false, error: 'Account password cannot be updated.' };
+    }
+
+    const valid = await bcrypt.compare(input.currentPassword, user.hashedPassword);
+    if (!valid) {
+      return { success: false, error: 'Current password is incorrect.' };
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(input.newPassword.trim(), salt);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { hashedPassword },
+    });
+
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message || 'Failed to change password' };
   }
 }

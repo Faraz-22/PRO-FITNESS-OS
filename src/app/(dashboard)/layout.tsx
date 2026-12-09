@@ -2,6 +2,8 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { auth } from "@/lib/auth/auth";
 import prisma from "@/lib/db/prisma";
+import { redirect } from "next/navigation";
+import { Role } from "@prisma/client";
 
 export default async function DashboardLayout({
   children,
@@ -9,6 +11,14 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   const session = await auth();
+  if (!session?.user) {
+    redirect("/auth/login");
+  }
+
+  if (session.user.role === Role.MEMBER) {
+    redirect("/member");
+  }
+
   let branchName = "HQ Branch";
   
   if (session?.user?.id) {

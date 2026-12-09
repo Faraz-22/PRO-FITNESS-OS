@@ -1,4 +1,7 @@
 import prisma from '@/lib/db/prisma';
+import { NotificationCategory } from '@prisma/client';
+import { AttendanceStreakService } from './attendance-streak.service';
+import { NotificationService } from './notification.service';
 
 export class AttendanceProcessingService {
   /**
@@ -78,7 +81,7 @@ export class AttendanceProcessingService {
           });
         } else {
           // Check-in
-          await prisma.attendanceRecord.create({
+          const createdAttendance = await prisma.attendanceRecord.create({
             data: {
               memberId: identity.memberId,
               branchId: device.branchId,
@@ -89,6 +92,33 @@ export class AttendanceProcessingService {
               accessDecision: 'ALLOWED'
             }
           });
+
+          try {
+            const member = await prisma.memberProfile.findUnique({
+              where: { id: identity.memberId },
+              select: { userId: true }
+            });
+            if (member) {
+              const streak = await AttendanceStreakService.getMemberStreakSummary(
+                identity.memberId,
+                device.branchId,
+                event.eventTimestamp
+              );
+              await NotificationService.send({
+                userId: member.userId,
+                category: NotificationCategory.ATTENDANCE_CONFIRMATION,
+                title: 'Gym Check-In Confirmed',
+                message: `Checked in via biometric access. Current streak: ${streak.currentStreak} ${streak.currentStreak === 1 ? 'day' : 'days'}.`,
+                actionUrl: '/member/attendance',
+                metadata: {
+                  attendanceRecordId: createdAttendance.id,
+                  currentStreak: streak.currentStreak,
+                }
+              });
+            }
+          } catch (notifyErr) {
+            console.error('Failed to send biometric attendance notification', notifyErr);
+          }
         }
 
         await prisma.deviceAccessEvent.update({

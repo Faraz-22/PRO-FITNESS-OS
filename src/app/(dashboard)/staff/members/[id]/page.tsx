@@ -4,7 +4,7 @@ import { redirect, notFound } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { ArrowLeft, Mail, Phone, Calendar, CreditCard, Activity, CheckCircle2, Clock, AlertCircle, Dumbbell } from 'lucide-react';
+import { ArrowLeft, Mail, Phone, Calendar, CreditCard, Activity, CheckCircle2, Clock, AlertCircle, Dumbbell, Flame, Trophy, ShieldAlert, UserCheck, KeyRound } from 'lucide-react';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { ApprovePaymentButton } from './approve-payment-button';
@@ -12,6 +12,9 @@ import { RenewMembershipButton } from './renew-membership-button';
 import { FreezeMembershipButton } from './freeze-membership-button';
 import { ResumeMembershipButton } from './resume-membership-button';
 import { MemberQueryService } from '@/lib/services/member-query.service';
+import { AttendanceStreakService } from '@/lib/services/attendance-streak.service';
+import { SingleMemberCheckInButton } from '@/components/staff/quick-checkin-panel';
+import { ResetPortalPasswordButton } from '@/components/staff/reset-portal-password-button';
 import { SellServiceButton } from './sell-service-button';
 import { AssignRfidCard } from './assign-rfid-card';
 import { EditProfileModal } from './edit-profile-modal';
@@ -23,13 +26,23 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
   const resolvedParams = await params;
   const memberId = resolvedParams.id;
 
-  const [staff, member, posInvoices] = await Promise.all([
+  const [staff, member, posInvoices, activeTrainerAssignment, activeWorkoutPlan] = await Promise.all([
     prisma.staffProfile.findUnique({ where: { userId: session.user.id } }),
     MemberQueryService.getMemberWorkspace(memberId),
     prisma.invoice.findMany({
       where: { memberId, invoiceNumber: { startsWith: 'SRV-' }, status: 'PAID' },
       include: { items: true }
-    })
+    }),
+    prisma.trainerAssignment.findFirst({
+      where: { memberId, status: 'ACTIVE' },
+      include: { trainer: { include: { staff: true } } },
+      orderBy: { assignedAt: 'desc' },
+    }),
+    prisma.workoutPlan.findFirst({
+      where: { memberId, status: 'ACTIVE' },
+      include: { days: true },
+      orderBy: { updatedAt: 'desc' },
+    }),
   ]);
 
   if (!member) notFound();
@@ -38,6 +51,16 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
   if (staff && staff.branchId !== member.branchId && session.user.role !== 'SUPER_ADMIN') {
     return <div>Unauthorized: Member belongs to another branch</div>;
   }
+
+  const [streak, openCheckInToday] = await Promise.all([
+    AttendanceStreakService.getMemberStreakSummary(member.id, member.branchId),
+    AttendanceStreakService.getOpenCheckInToday(member.id, member.branchId),
+  ]);
+
+  const hasPlaceholderEmail =
+    !member.user?.email ||
+    member.user.email.startsWith('temp_') ||
+    member.user.email.startsWith('pending-');
 
   const allMemberships = [
     ...member.memberships.map(m => ({ ...m, isLinked: false })),
@@ -76,7 +99,7 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
             </Button>
           </Link>
           <div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-3xl font-semibold tracking-tight text-foreground">
                 {member.firstName} {member.lastName}
               </h1>
@@ -85,6 +108,9 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
               ) : (
                 <Badge variant="outline" className="bg-secondary text-secondary-foreground border-border font-medium">Inactive</Badge>
               )}
+              <Badge variant="outline" className="bg-amber-500/10 text-amber-500 border-amber-500/20 font-medium gap-1">
+                <Flame className="h-3 w-3" /> {streak.currentStreak}d Streak
+              </Badge>
             </div>
             <div className="flex items-center gap-4 mt-2 text-sm text-muted-foreground">
               <span className="flex items-center gap-1.5"><Badge variant="secondary" className="font-mono text-xs">{member.memberNumber}</Badge></span>
@@ -105,7 +131,11 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
             )}
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <SingleMemberCheckInButton
+            memberId={member.id}
+            hasOpenCheckInToday={Boolean(openCheckInToday)}
+          />
           <SellServiceButton memberId={member.id} branchId={member.branchId} />
           <EditProfileModal
             member={{
@@ -191,6 +221,38 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
                 
                 <div className="mt-6 pt-6 border-t border-border/50">
                   <AssignRfidCard memberId={member.id} currentRfid={member.rfidCardNumber} />
+                </div>
+
+                <div className="mt-4 p-4 rounded-lg bg-secondary/30 border border-border space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="font-medium text-sm flex items-center gap-2">
+                      <KeyRound className="h-4 w-4 text-primary" />
+                      Member Portal Login
+                    </div>
+                    <Badge
+                      variant="outline"
+                      className={
+                        hasPlaceholderEmail
+                          ? 'text-[10px] bg-warning/10 text-warning border-warning/30'
+                          : 'text-[10px] bg-success/10 text-success border-success/30'
+                      }
+                    >
+                      {hasPlaceholderEmail ? 'Needs Real Email' : 'Ready'}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground break-all">
+                    Email: <span className="font-mono text-foreground">{member.user?.email}</span>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Member ID: <span className="font-mono text-foreground">{member.memberNumber}</span>{' '}
+                    <span className="opacity-80">(member can sign in with either)</span>
+                  </p>
+                  {['SUPER_ADMIN', 'ADMIN', 'MANAGER'].includes(session.user.role) && (
+                    <ResetPortalPasswordButton
+                      memberId={member.id}
+                      loginEmail={member.user?.email || ''}
+                    />
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -437,10 +499,45 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
           </div>
         </TabsContent>
 
-        <TabsContent value="attendance" className="mt-6">
+        <TabsContent value="attendance" className="mt-6 space-y-6">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <Card className="border-border/50 bg-card/50">
+              <CardContent className="p-4">
+                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+                  <Flame className="h-3.5 w-3.5 text-amber-500" /> Current Streak
+                </div>
+                <div className="text-2xl font-bold mt-1">{streak.currentStreak} days</div>
+              </CardContent>
+            </Card>
+            <Card className="border-border/50 bg-card/50">
+              <CardContent className="p-4">
+                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+                  <Trophy className="h-3.5 w-3.5 text-success" /> Longest Streak
+                </div>
+                <div className="text-2xl font-bold mt-1">{streak.longestStreak} days</div>
+              </CardContent>
+            </Card>
+            <Card className="border-border/50 bg-card/50">
+              <CardContent className="p-4">
+                <div className="text-xs text-muted-foreground">This Month</div>
+                <div className="text-2xl font-bold mt-1">{streak.visitsThisMonth} days</div>
+              </CardContent>
+            </Card>
+            <Card className="border-border/50 bg-card/50">
+              <CardContent className="p-4">
+                <div className="text-xs text-muted-foreground">Total Visits</div>
+                <div className="text-2xl font-bold mt-1">{streak.totalVisits} days</div>
+              </CardContent>
+            </Card>
+          </div>
+
           <Card className="border-border/50 bg-card/50 shadow-sm">
-            <CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="text-lg">Recent Attendance</CardTitle>
+              <SingleMemberCheckInButton
+                memberId={member.id}
+                hasOpenCheckInToday={Boolean(openCheckInToday)}
+              />
             </CardHeader>
             <CardContent>
               <div className="space-y-0 divide-y divide-border/50">
@@ -448,16 +545,26 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
                   <div key={rec.id} className="flex justify-between items-center py-4">
                     <div className="flex items-center gap-4">
                       <div className="h-10 w-10 rounded-full bg-secondary flex items-center justify-center border border-border">
-                        <CheckCircle2 className="h-4 w-4 text-success" />
+                        {rec.accessDecision === 'ALLOWED' ? (
+                          <CheckCircle2 className="h-4 w-4 text-success" />
+                        ) : (
+                          <ShieldAlert className="h-4 w-4 text-destructive" />
+                        )}
                       </div>
                       <div>
                         <div className="font-medium text-foreground">{rec.checkInTime.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>
-                        <div className="text-xs text-muted-foreground mt-0.5">{rec.checkInTime.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>
+                        <div className="text-xs text-muted-foreground mt-0.5">
+                          In: {rec.checkInTime.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}
+                          {rec.checkOutTime && ` • Out: ${rec.checkOutTime.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}`}
+                        </div>
                       </div>
                     </div>
-                    <div>
+                    <div className="flex items-center gap-2">
                       <Badge variant="outline" className="bg-secondary text-secondary-foreground border-border">
                         {rec.method}
+                      </Badge>
+                      <Badge variant="outline" className={rec.accessDecision === 'ALLOWED' ? 'bg-success/10 text-success border-success/20' : 'bg-destructive/10 text-destructive border-destructive/20'}>
+                        {rec.accessDecision}
                       </Badge>
                     </div>
                   </div>
@@ -470,13 +577,53 @@ export default async function MemberWorkspacePage({ params }: { params: Promise<
           </Card>
         </TabsContent>
 
-        <TabsContent value="fitness" className="mt-6">
+        <TabsContent value="fitness" className="mt-6 space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Card className="border-border/50 bg-card/50 shadow-sm">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <UserCheck className="h-4 w-4 text-primary" /> Assigned Coach
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {activeTrainerAssignment ? (
+                  <div className="text-sm font-medium text-foreground">
+                    {activeTrainerAssignment.trainer.staff.firstName}{' '}
+                    {activeTrainerAssignment.trainer.staff.lastName}
+                  </div>
+                ) : (
+                  <div className="text-sm text-muted-foreground">No trainer assigned yet.</div>
+                )}
+              </CardContent>
+            </Card>
+            <Card className="border-border/50 bg-card/50 shadow-sm">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Dumbbell className="h-4 w-4 text-primary" /> Active Workout Plan
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="flex items-center justify-between">
+                {activeWorkoutPlan ? (
+                  <div>
+                    <div className="text-sm font-medium text-foreground">{activeWorkoutPlan.name}</div>
+                    <div className="text-xs text-muted-foreground">{activeWorkoutPlan.days.length} training days</div>
+                  </div>
+                ) : (
+                  <div className="text-sm text-muted-foreground">No active workout plan.</div>
+                )}
+                <Link href={`/staff/members/${member.id}/fitness`}>
+                  <Button variant="outline" size="sm">Manage Plan</Button>
+                </Link>
+              </CardContent>
+            </Card>
+          </div>
+
           <Card className="border-border/50 bg-card/50 shadow-sm">
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="text-lg">Fitness Goals</CardTitle>
               <Link href={`/staff/members/${member.id}/fitness`}>
                 <Button variant="outline" size="sm" className="border-primary text-primary hover:bg-primary/10">
-                  Full Dashboard
+                  Full Training Dashboard
                 </Button>
               </Link>
             </CardHeader>

@@ -1,19 +1,30 @@
 export interface MobileAttendanceDTO {
   id: string;
-  entryTime: string;
-  exitTime: string | null;
+  checkInTime: string;
+  checkOutTime: string | null;
   durationMinutes: number | null;
-  status: string;
+  method: string;
+  accessDecision: string;
+  denialReason: string | null;
 }
 
 export class AttendanceDTO {
   static toMobile(attendance: any /* eslint-disable-line @typescript-eslint/no-explicit-any */): MobileAttendanceDTO {
+    const checkIn: Date = attendance.checkInTime || attendance.entryTime || new Date();
+    const checkOut: Date | null = attendance.checkOutTime || attendance.exitTime || null;
+    const durationMinutes =
+      checkOut && checkIn
+        ? Math.max(0, Math.round((checkOut.getTime() - checkIn.getTime()) / 60000))
+        : (attendance.durationMinutes ?? null);
+
     return {
       id: attendance.id,
-      entryTime: attendance.entryTime.toISOString(),
-      exitTime: attendance.exitTime ? attendance.exitTime.toISOString() : null,
-      durationMinutes: attendance.durationMinutes,
-      status: attendance.status,
+      checkInTime: checkIn.toISOString(),
+      checkOutTime: checkOut ? checkOut.toISOString() : null,
+      durationMinutes,
+      method: attendance.method || 'BIOMETRIC',
+      accessDecision: attendance.accessDecision || attendance.status || 'ALLOWED',
+      denialReason: attendance.denialReason || null,
     };
   }
 }

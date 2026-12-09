@@ -149,6 +149,8 @@ export async function renewMembershipCheckoutAction(data: {
     revalidatePath(`/staff/members/${data.memberId}`);
     revalidatePath('/staff/finance');
     revalidatePath('/staff/dashboard');
+    revalidatePath('/member');
+    revalidatePath('/member/membership');
 
     return { success: true, membershipId: membership.id, invoiceId: invoice.id };
   } catch (error: any) {

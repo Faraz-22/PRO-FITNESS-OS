@@ -1,5 +1,6 @@
 import prisma from '@/lib/db/prisma';
 import { Prisma } from '@prisma/client';
+import bcrypt from 'bcryptjs';
 import { resolveLeadIdentity } from '@/lib/services/identity-resolution.service';
 import { generateNextMemberNumbers } from '@/lib/services/member-number.service';
 import { assertUniqueMemberPhone } from '@/lib/services/member-phone.service';
@@ -50,12 +51,15 @@ export async function convertLead(leadId: string, actorId: string) {
 
     let memberProfile;
     if (guestProfileToUpgrade) {
-      const targetEmail = lead.emailNormalized || `pending-${lead.id}@gym-placeholder.local`;
+      const targetEmail = (lead.emailNormalized || `pending-${lead.id}@gym-placeholder.local`).toLowerCase();
+      const salt = await bcrypt.genSalt(10);
+      const defaultHashedPassword = await bcrypt.hash('profitness123', salt);
       await tx.user.update({
         where: { id: guestProfileToUpgrade.userId },
         data: {
           name: `${lead.firstName} ${lead.lastName}`,
           email: targetEmail,
+          hashedPassword: defaultHashedPassword,
         },
       });
 
@@ -75,11 +79,14 @@ export async function convertLead(leadId: string, actorId: string) {
       if (identity.type === 'USER_MATCH') {
         userIdToLink = identity.userId;
       } else {
-        const dummyEmail = lead.emailNormalized || `pending-${lead.id}@gym-placeholder.local`;
+        const dummyEmail = (lead.emailNormalized || `pending-${lead.id}@gym-placeholder.local`).toLowerCase();
+        const salt = await bcrypt.genSalt(10);
+        const defaultHashedPassword = await bcrypt.hash('profitness123', salt);
         const newUser = await tx.user.create({
           data: {
             name: `${lead.firstName} ${lead.lastName}`,
             email: dummyEmail,
+            hashedPassword: defaultHashedPassword,
             role: 'MEMBER',
           },
         });

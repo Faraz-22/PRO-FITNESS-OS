@@ -2,8 +2,8 @@ import NextAuth from 'next-auth';
 import { PrismaAdapter } from '@auth/prisma-adapter';
 import prisma from '@/lib/db/prisma';
 import CredentialsProvider from 'next-auth/providers/credentials';
-import bcrypt from 'bcryptjs';
 import { Role } from '@prisma/client';
+import { authenticateWithCredentials } from './credentials';
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   adapter: PrismaAdapter(prisma),
@@ -17,39 +17,20 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     CredentialsProvider({
       name: 'Credentials',
       credentials: {
-        email: { label: 'Email', type: 'email' },
+        email: { label: 'Email or Member ID', type: 'text' },
         password: { label: 'Password', type: 'password' },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
+        const rawIdentifier =
+          (credentials?.email as string | undefined) ||
+          (credentials?.identifier as string | undefined);
+        const password = credentials?.password as string | undefined;
+
+        if (!rawIdentifier || !password) {
           return null;
         }
 
-        const email = (credentials.email as string).trim().toLowerCase();
-        
-        const user = await prisma.user.findUnique({
-          where: { email },
-        });
-
-        console.log('User found? ', !!user); if (!user || !user.hashedPassword) {
-          return null;
-        }
-
-        console.log('Comparing password...'); const isValidPassword = await bcrypt.compare(
-          credentials.password as string,
-          user.hashedPassword
-        );
-
-        console.log('Password valid? ', isValidPassword); if (!isValidPassword) {
-          return null;
-        }
-
-        return {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role,
-        };
+        return authenticateWithCredentials(rawIdentifier, password);
       },
     }),
   ],
@@ -70,4 +51,3 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     },
   },
 });
-

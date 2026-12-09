@@ -24,6 +24,11 @@ const memberSchema = z.object({
   firstName: z.string().min(1, 'First name is required'),
   lastName: z.string().min(1, 'Last name is required'),
   email: z.string().email('Invalid email address').optional().or(z.literal('')),
+  portalPassword: z
+    .string()
+    .min(6, 'Portal password must be at least 6 characters')
+    .optional()
+    .or(z.literal('')),
   phone: z.string().min(10, 'Phone number must be at least 10 digits'),
   gender: z.string().optional(),
   dob: z.string().optional(),
@@ -179,6 +184,18 @@ export default function AddMemberPage() {
                 <Label htmlFor="email">Email</Label>
                 <Input id="email" type="email" disabled={isLoading} {...register('email')} className="bg-background/50 border-border/50" />
                 {errors.email && <p className="text-xs text-danger">{errors.email.message}</p>}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="portalPassword">Initial Portal Password (Optional)</Label>
+                <Input
+                  id="portalPassword"
+                  type="password"
+                  placeholder="Default: profitness123"
+                  disabled={isLoading}
+                  {...register('portalPassword')}
+                  className="bg-background/50 border-border/50"
+                />
+                {errors.portalPassword && <p className="text-xs text-danger">{errors.portalPassword.message}</p>}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="phone">Phone Number <span className="text-danger">*</span></Label>

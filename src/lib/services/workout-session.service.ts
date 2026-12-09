@@ -89,12 +89,23 @@ export class WorkoutSessionService {
     });
   }
 
-  static async completeSession(sessionId: string) {
+  static async completeSession(sessionId: string, memberNotes?: string) {
     return prisma.workoutSession.update({
       where: { id: sessionId },
       data: {
         status: 'COMPLETED',
-        completedAt: new Date()
+        completedAt: new Date(),
+        ...(memberNotes !== undefined ? { memberNotes } : {}),
+      }
+    });
+  }
+
+  static async abandonSession(sessionId: string) {
+    return prisma.workoutSession.update({
+      where: { id: sessionId },
+      data: {
+        status: 'ABANDONED',
+        completedAt: new Date(),
       }
     });
   }

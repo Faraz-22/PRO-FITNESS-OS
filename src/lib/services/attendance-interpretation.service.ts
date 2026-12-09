@@ -1,5 +1,7 @@
-import { DeviceAccessEvent, Prisma, AttendanceRecord, AccessDecision } from '@prisma/client';
+import { DeviceAccessEvent, Prisma, AttendanceRecord, AccessDecision, NotificationCategory } from '@prisma/client';
 import prisma from '@/lib/db/prisma';
+import { AttendanceStreakService } from './attendance-streak.service';
+import { NotificationService } from './notification.service';
 
 export class AttendanceInterpretationService {
   /**
@@ -108,5 +110,27 @@ export class AttendanceInterpretationService {
         data: { processingStatus: 'PROCESSED', processedAt: new Date() }
       });
     });
+
+    if (!isDenied && !existingOpenAttendance) {
+      try {
+        const streak = await AttendanceStreakService.getMemberStreakSummary(
+          identity.memberId,
+          identity.device.branchId,
+          event.eventTimestamp
+        );
+        await NotificationService.send({
+          userId: identity.member.userId,
+          category: NotificationCategory.ATTENDANCE_CONFIRMATION,
+          title: 'Gym Check-In Confirmed',
+          message: `Checked in via biometric access. Current streak: ${streak.currentStreak} ${streak.currentStreak === 1 ? 'day' : 'days'}.`,
+          actionUrl: '/member/attendance',
+          metadata: {
+            currentStreak: streak.currentStreak,
+          }
+        });
+      } catch (notifyErr) {
+        console.error('Failed to send interpreted attendance notification:', notifyErr);
+      }
+    }
   }
 }
